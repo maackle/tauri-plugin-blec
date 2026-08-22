@@ -415,6 +415,18 @@ impl Handler {
             warn!("Still not connected after connection event");
             return Err(Error::ConnectionFailed);
         }
+        // Refresh the cached handle now that the connection is up.
+        //
+        // `connected_dev` is populated above, before `device.connect()` runs,
+        // so that connection events arriving mid-connect can be matched
+        // against it. But `Peripheral::clone` copies per-connection state by
+        // value rather than sharing it -- on Android that includes `mtu_val`,
+        // which `connect()` fills in from the MTU negotiation. The clone taken
+        // beforehand therefore keeps `default_mtu()` (23) forever, and
+        // `Handler::mtu()` reads that clone, so it reports 23 no matter what
+        // was actually negotiated. Re-clone from the map entry, which
+        // `connect()` did update.
+        *self.connected_dev.lock().await = Some(device.clone());
         trace!("connect_device: connection established to {address}");
         info!("device connected");
         Ok(())
