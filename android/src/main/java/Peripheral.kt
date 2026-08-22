@@ -247,9 +247,6 @@ class Peripheral(
         ) {
             Log.v("Peripheral", "onCharacteristicWrite for ${characteristic.uuid} with status $status")
             val key = Pair(characteristic.uuid, characteristic.service.uuid)
-            
-            @Suppress("DEPRECATION")
-            val value = characteristic.value ?: ByteArray(0)
 
             val current = this@Peripheral.activeWrite
             if (current == null || current.key != key) {
@@ -257,19 +254,36 @@ class Peripheral(
                 return
             }
 
-            var success = status == BluetoothGatt.GATT_SUCCESS
-            if (success && current.withResponse) {
-                success = value.contentEquals(current.data)
-            }
+            // `status` is the whole answer. There used to be an extra check here
+            // that only ran for with-response writes, comparing
+            // `characteristic.value` against the bytes we sent and treating a
+            // mismatch as failure. It could never do useful work on either code
+            // path in `processWriteQueue`:
+            //
+            //  - On API >= 33 the value is passed to
+            //    `writeCharacteristic(charac, data, type)` as an argument and is
+            //    never stored on the characteristic, so `characteristic.value`
+            //    is null. Every with-response write was declared a failure
+            //    despite GATT_SUCCESS, then retried until maxAttempts (100) and
+            //    rejected. The retry could not help: nothing about the resend
+            //    populates the field.
+            //  - On API < 33 the legacy path assigns `charac.value = op.data`
+            //    before writing, so the comparison reads back the very array it
+            //    just wrote. Always true, regardless of what the peer did.
+            //
+            // A write echo is a property of ATT prepared writes, not of a
+            // Write Request -- the ATT Write Response carries no value to
+            // compare against. There is nothing to check here.
+            val success = status == BluetoothGatt.GATT_SUCCESS
 
             if (success) {
-                Log.v("Peripheral", "Write with id $current.id succeeded!")
+                Log.v("Peripheral", "Write with id ${current.id} succeeded!")
                 this@Peripheral.activeWrite = null
                 current.invoke?.resolve()
             } else {
                 current.timeSentAt = 0L
 
-                Log.v("Peripheral", "Write with id $current.id attempt $current.attempt failed!")
+                Log.v("Peripheral", "Write with id ${current.id} attempt ${current.attempt} failed!")
 
                 if (current.attempt < this@Peripheral.maxAttempts && !this@Peripheral.isWriteTimedOut(current)) {
                     current.attempt += 1
